@@ -151,7 +151,7 @@ const wrapping = new Compartment(), phrases = new Compartment();
 const joinKeys = keymap.of([{ key: "Mod-Shift-j", run: joinCodeLines }]);
 
 /** A new state for a file's text: its language from the extension, line wrapping on or off, labels in a language. */
-export function newCodeState(text, ext, { wrap = true, lang = "en" } = {}) {
+export function newCodeState(text, ext, { wrap = true, lang = "en", spellcheck = false } = {}) {
   return EditorState.create({
     doc: text,
     extensions: [
@@ -163,7 +163,7 @@ export function newCodeState(text, ext, { wrap = true, lang = "en" } = {}) {
       languageFor(ext),
       wrapping.of(wrap ? EditorView.lineWrapping : []),
       phrases.of(phrasesFor(lang)),
-      EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
+      EditorView.contentAttributes.of({ spellcheck: String(spellcheck), autocorrect: "off", autocapitalize: "off" }),
     ],
   });
 }

@@ -28,6 +28,8 @@ import { newCodeState, createCodeView, wraps, setWrap, setPhrases, joinCodeLines
   undoDepth as codeUndoDepth, redoDepth as codeRedoDepth, openSearchPanel, closeSearchPanel, searchPanelOpen } from "./code.js";
 import { decodeText, encodeText } from "./code-text.js";
 import { joinLines } from "./join.js";
+import { mermaidPlugin } from "./mermaid.js";
+import { entriesOf, applyMarkdown, offsetInText, positionOf } from "./raw.js";
 import { countText } from "./stats.js";
 
 const { nodes, marks } = schema;
@@ -96,7 +98,7 @@ function applyBlockStyle(view, style) {
   const run = (command) => command(view.state, view.dispatch);
   if (inQuote(view.state) && style !== "quote") run(lift);
   if (style === "quote") { if (!inQuote(view.state)) { run(setBlockType(nodes.paragraph)); run(wrapIn(nodes.blockquote)); } return; }
-  if (style === "code") return void run(setBlockType(nodes.code_block));
+  if (style === "code") { if (blockStyle(view.state) !== "code") run(setBlockType(nodes.code_block)); return; } // keeps a code block's language
   const heading = /^heading([1-3])$/.exec(style);
   run(heading ? setBlockType(nodes.heading, { level: Number(heading[1]) }) : setBlockType(nodes.paragraph));
 }
@@ -144,7 +146,7 @@ function keys() {
   if (!mac) map["Mod-y"] = redo;
   return [keymap(map), keymap(baseKeymap)];
 }
-const plugins = () => [columnResizing(), tableEditing(), rules(), ...keys(), history(), dropCursor(), gapCursor(), searchPlugin(), lineSpacingPlugin()];
+const plugins = () => [columnResizing(), tableEditing(), mermaidPlugin(), rules(), ...keys(), history(), dropCursor(), gapCursor(), searchPlugin(), lineSpacingPlugin()];
 const newState = (doc) => EditorState.create({ schema, doc, plugins: plugins() });
 
 // ---------- The surface ----------
@@ -155,20 +157,29 @@ const page = () => document.getElementById("document-placeholder");
 const editOf = (doc) => (doc.editor ??= { state: newState(doc.text ? docFromJSON(doc.text) : emptyDoc()), saved: null });
 // This app's own labels (Common's translations hold the shared ones); other languages fall back to English.
 const LABELS = {
-  en: { wrap: "Wrap long lines", join: "Join lines into one paragraph", chars: ["character", "characters"], words: ["word", "words"] },
-  pt: { wrap: "Quebrar linhas longas", join: "Unir linhas em um parágrafo", chars: ["caractere", "caracteres"], words: ["palavra", "palavras"] },
-  es: { wrap: "Ajustar líneas largas", join: "Unir líneas en un párrafo", chars: ["carácter", "caracteres"], words: ["palabra", "palabras"] },
+  en: { page: "Page: a sheet with margins", raw: "Raw: the plain text, with line numbers", wrap: "Wrap long lines", join: "Join lines into one paragraph", chars: ["character", "characters"], words: ["word", "words"] },
+  pt: { page: "Page: folha com margens", raw: "Raw: texto bruto, com números de linha", wrap: "Quebrar linhas longas", join: "Unir linhas em um parágrafo", chars: ["caractere", "caracteres"], words: ["palavra", "palavras"] },
+  es: { page: "Page: hoja con márgenes", raw: "Raw: texto sin formato, con números de línea", wrap: "Ajustar líneas largas", join: "Unir líneas en un párrafo", chars: ["carácter", "caracteres"], words: ["palabra", "palabras"] },
 };
 const lang = () => document.documentElement.lang;
 const label = (key) => (LABELS[lang()] || LABELS.en)[key] ?? LABELS.en[key];
 
-// ---------- Code view (src/editor/code.js) ----------
-// A plain-text file (code, data, notes; src/editor/code-text.js lists the extensions) opens in the code view instead
-// of the page: editor.code = { state (CodeMirror), savedDoc (the text as last opened or saved), bytes (the file's
-// bytes then, written again while the text has not changed), ext, eol, bom, encoding }. Its ProseMirror state stays
-// empty and is never shown.
+// ---------- Page and Raw ----------
+// Every document has two views, switched by two buttons at the end of the bar: Page, the sheet with its margins, and
+// Raw, the text itself with line numbers over the whole document area (CodeMirror, src/editor/code.js).
+// - A formatted document starts in Page. Its Raw text is Markdown: editor.raw = { state (CodeMirror), text (the Markdown
+//   already in the document), entries (src/editor/raw.js) } while Raw shows, null otherwise. What is typed goes into the
+//   document when the view changes, and whenever the document is read (saving, exporting, the assistant).
+// - A plain-text file (code, data, notes; src/editor/code-text.js lists the extensions) starts in Raw: editor.code =
+//   { state (CodeMirror), savedDoc (the text as last opened or saved), bytes (the file's bytes then, written again
+//   while the text has not changed), ext, eol, bom, encoding, page }. While `page` is true, Page shows its text on the
+//   sheet, to read only: the file is plain text and is edited in Raw.
 const isCode = (doc) => !!doc?.editor?.code;
-const codeOn = () => isCode(active);
+// What the code view shows of the active document; null in Page.
+const rawOf = (doc) => (isCode(doc) ? (doc.editor.code.page ? null : doc.editor.code) : doc?.editor?.raw ?? null);
+const codeOn = () => !!rawOf(active);
+const pageOn = () => !!view && !codeOn();
+const canEditPage = () => pageOn() && !isCode(active);
 let codeView = null, codeHost = null;
 const codeJSON = (text) => ({ type: "doc", content: [text ? { type: "code_block", content: [{ type: "text", text }] } : { type: "code_block" }] });
 // Long lines wrap by default; the choice is kept on this computer.
@@ -177,7 +188,10 @@ let wrapLines = (() => { try { return localStorage.getItem(WRAP_KEY) !== "false"
 
 function markModified(doc) {
   const editor = editOf(doc);
-  const modified = editor.code ? !editor.code.state.doc.eq(editor.code.savedDoc) : !editor.state.doc.eq(editor.saved ?? emptyDoc());
+  // A Markdown file is also modified when only its text changed (spacing, say), not the document it gives.
+  const { markdown } = editor, newText = markdown && markdown.text !== markdown.saved && editor.state.doc.eq(markdown.doc);
+  const modified = editor.code ? !editor.code.state.doc.eq(editor.code.savedDoc)
+    : !editor.state.doc.eq(editor.saved ?? emptyDoc()) || !!newText || (!!editor.raw && editor.raw.state.doc.toString() !== editor.raw.text);
   if (modified === !!doc.modified) return;
   doc.modified = modified;
   document.dispatchEvent(new CustomEvent("edukors:document-modified", { detail: { id: doc.id } }));
@@ -185,7 +199,7 @@ function markModified(doc) {
 
 // What the selection is: a picture, a shape, or text. The format bar shows the groups for it.
 const kindOf = (state) => (state.selection instanceof NodeSelection && (state.selection.node.type === nodes.image || state.selection.node.type === nodes.shape) ? state.selection.node.type.name : "text");
-const GROUPS = { source: [], code: [], text: ["blockStyle", "text", "align", "lists", "link"], table: ["blockStyle", "text", "align", "lists", "link", "table"], image: ["align"], shape: ["shape", "align"] };
+const GROUPS = { code: [], sheet: [], text: ["blockStyle", "text", "align", "lists", "link"], table: ["blockStyle", "text", "align", "lists", "link", "table"], image: ["align"], shape: ["shape", "align"] };
 const TABLE_ACTIONS = { addRowBefore, addRowAfter, addColumnBefore, addColumnAfter, deleteRow, deleteColumn, mergeCells, splitCell, toggleHeaderRow, deleteTable };
 // The format bar's kind: a picture, a shape, text in a table (adds the table group), or text.
 const barKind = (state) => { const kind = kindOf(state); return kind === "text" && isInTable(state) ? "table" : kind; };
@@ -303,7 +317,7 @@ function breaksButton() {
   });
   return button;
 }
-const renderBreaks = () => { if (view) renderPageBreaks(page(), view.dom, showBreaks && !sourceOn() && !codeOn(), (n) => t("pageNumber").replace("{n}", n)); };
+const renderBreaks = () => { if (view) renderPageBreaks(page(), view.dom, showBreaks && !codeOn(), (n) => t("pageNumber").replace("{n}", n)); };
 
 // Line wrapping in the code view (the icon of Common's graph-Wrap): applies to every open file.
 const WRAP_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h13.5a3 3 0 0 1 0 6H13M4 18h5"/><path d="m15 16-2 2 2 2"/></svg>';
@@ -328,10 +342,10 @@ function joinButton() {
   button.addEventListener("click", runJoin);
   return button;
 }
-const canJoin = () => (codeOn() ? !!codeView && codeView.state.selection.ranges.some((range) => !range.empty) : !!view && !sourceOn() && joinLines(view.state));
+const canJoin = () => (codeOn() ? !!codeView && codeView.state.selection.ranges.some((range) => !range.empty) : canEditPage() && joinLines(view.state));
 function runJoin() {
   if (codeOn() && codeView) { joinCodeLines(codeView); codeView.focus(); }
-  else if (view && !sourceOn()) { joinLines(view.state, view.dispatch); view.focus(); }
+  else if (canEditPage()) { joinLines(view.state, view.dispatch); view.focus(); }
 }
 // An icon button of the bar's last group that keeps the selection in the text when clicked.
 function viewButton(control, icon, tooltip) {
@@ -346,75 +360,100 @@ function viewButton(control, icon, tooltip) {
   return button;
 }
 
-// ---------- Markdown source ----------
-// A document read from a Markdown file can be edited as its source. editor.markdown = { text, doc }: the Markdown text
-// as last read, written, or edited, and the document it gives; while the document has not changed since, that exact
-// text is what the source shows and what Save writes (Markdown is regenerated only after changes in the formatted
-// view). editor.source holds the source being edited (null when the formatted view shows).
-const isMarkdown = (doc) => !!doc && !!editOf(doc).markdown;
-const sourceOn = () => !!active && editOf(active).source != null;
-let sourceArea = null;
-function sourceOf(doc) { const e = editOf(doc); return e.markdown && e.state.doc.eq(e.markdown.doc) ? e.markdown.text : toMarkdown(e.state.doc); }
+// ---------- Raw text of a formatted document ----------
+// For a document read from a Markdown file, editor.markdown = { text, doc, saved }: the Markdown text as last read,
+// written, or edited, the document it gives, and the text in the file. While the document has not changed since, that
+// exact text is what Raw shows and what Save writes (Markdown is regenerated only after changes in Page).
+const rawText = (doc) => { const e = editOf(doc); return e.markdown && e.state.doc.eq(e.markdown.doc) ? e.markdown.text : toMarkdown(e.state.doc); };
 // Applies a change to a document's state, shown or not (one undo step each).
 function applyTr(doc, tr) {
   if (doc === active && view) view.dispatch(tr);
   else { editOf(doc).state = editOf(doc).state.apply(tr); markModified(doc); }
 }
-// Puts the source being edited into the document (one undo step when it changes something) and keeps it as the text.
-function applySource(doc) {
-  const e = editOf(doc);
-  if (e.source == null) return;
-  const text = e.source, parsed = fromMarkdown(text);
-  if (!parsed.eq(e.state.doc)) applyTr(doc, e.state.tr.replaceWith(0, e.state.doc.content.size, parsed.content));
-  e.markdown = { text, doc: editOf(doc).state.doc };
+// Turns the document into `next` by replacing only the blocks that differ, so a cursor in the others stays where it is
+// (replacing everything would send it to the end of the document).
+function replaceChanged(tr, next) {
+  const { doc } = tr, shared = Math.min(doc.childCount, next.childCount);
+  let first = 0, last = 0, from = 0, to = doc.content.size;
+  while (first < shared && doc.child(first).eq(next.child(first))) from += doc.child(first++).nodeSize;
+  while (last < shared - first && doc.child(doc.childCount - 1 - last).eq(next.child(next.childCount - 1 - last))) to -= doc.child(doc.childCount - 1 - last++).nodeSize;
+  return tr.replaceWith(from, to, next.content.content.slice(first, next.childCount - last));
 }
-function grow() { if (sourceArea) { sourceArea.style.height = "auto"; sourceArea.style.height = `${sourceArea.scrollHeight}px`; } }
-function renderSource() {
-  const on = !!view && sourceOn();
-  if (on && !sourceArea) {
-    sourceArea = document.createElement("textarea");
-    sourceArea.className = "markdown-source";
-    sourceArea.spellcheck = false;
-    sourceArea.addEventListener("input", () => {
-      editOf(active).source = sourceArea.value;
-      if (!active.modified) { active.modified = true; document.dispatchEvent(new CustomEvent("edukors:document-modified", { detail: { id: active.id } })); }
-      grow();
-    });
-    for (const type of ["select", "keyup", "mouseup", "input"]) sourceArea.addEventListener(type, renderStats);
-    page().append(sourceArea);
-  }
-  if (sourceArea) { sourceArea.hidden = !on; sourceArea.setAttribute("aria-label", t("markdownSource")); }
-  if (view) view.dom.style.display = on || codeOn() ? "none" : "";
-  if (on && sourceArea.value !== editOf(active).source) { sourceArea.value = editOf(active).source; sourceArea.scrollTop = 0; }
-  if (on) grow();
+// Puts what was typed in Raw into the document (one undo step), keeping what Markdown cannot say (src/editor/raw.js).
+function applyRaw(doc) {
+  const e = editOf(doc), { raw } = e;
+  if (!raw) return;
+  const text = raw.state.doc.toString();
+  if (text === raw.text) return;
+  const { doc: next, entries } = applyMarkdown(raw.entries, text);
+  raw.text = text;
+  raw.entries = entries;
+  if (!next.eq(e.state.doc)) applyTr(doc, replaceChanged(e.state.tr, next));
+  if (e.markdown) e.markdown = { ...e.markdown, text, doc: next };
+  markModified(doc);
 }
-function setSource(on) {
-  if (!active) return;
+// Raw after the document changed by itself (the assistant): only the part of the text that differs is replaced.
+function refreshRaw(doc) {
+  const e = editOf(doc), { raw } = e;
+  if (!raw) return;
+  const was = raw.state.doc.toString(), text = rawText(doc);
+  raw.text = text;
+  raw.entries = entriesOf(e.state.doc, text);
+  let from = 0, end = 0;
+  const most = Math.min(was.length, text.length);
+  while (from < most && was[from] === text[from]) from++;
+  while (end < most - from && was[was.length - 1 - end] === text[text.length - 1 - end]) end++;
+  const spec = { changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) } };
+  if (doc === active && codeView) codeView.dispatch(spec); else raw.state = raw.state.update(spec).state;
+}
+/** Shows the active document in Page or Raw, with the cursor in the same place of the text. */
+function setRaw(on) {
+  if (!active || !view || on === codeOn()) return;
   const e = editOf(active);
-  if (on) { findBar.close({ focus: false }); e.source = sourceOf(active); }
-  else { applySource(active); e.source = null; }
-  renderSource(); renderToolbar(); renderEdit(); renderInsert(); renderBreaks(); renderStats();
-  if (on) sourceArea.focus(); else view.focus();
+  findBar.close({ focus: false });
+  if (e.code) {
+    e.code.page = !on;
+    if (on) e.state = newState(emptyDoc());
+    else {
+      e.code.scroll = codeView?.scrollSnapshot();
+      const { head } = e.code.state.selection.main, state = newState(docFromJSON(codeJSON(e.code.state.doc.toString())));
+      e.state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, head + 1)));
+    }
+    view.updateState(e.state);
+    renderView();
+  } else if (on) {
+    const text = rawText(active), at = offsetInText(e.state, text);
+    e.raw = { state: newCodeState(text, ".md", { wrap: wrapLines, lang: lang(), spellcheck: true }), text, entries: entriesOf(e.state.doc, text), lang: lang(), at };
+    renderView();
+    codeView.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+  } else {
+    const { head } = e.raw.state.selection.main, moved = head !== e.raw.at;
+    applyRaw(active);
+    const { entries, text } = e.raw;
+    e.raw = null;
+    renderView();
+    const tr = view.state.tr;
+    if (moved) tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(positionOf(entries, text, head), tr.doc.content.size))));
+    view.dispatch(tr.setMeta("addToHistory", false));
+  }
+  if (on) codeView.focus();
+  else { view.focus(); view.dispatch(view.state.tr.scrollIntoView()); }
 }
-const SOURCE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>';
-function sourceButton() {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "format-button icon";
-  button.dataset.control = "markdownSource";
-  button.setAttribute("aria-pressed", String(sourceOn()));
-  button.setAttribute("aria-label", t("markdownSource"));
-  button.innerHTML = `${SOURCE_ICON}<span class="tooltip" aria-hidden="true"></span>`;
-  button.querySelector(".tooltip").textContent = t("markdownSource");
-  button.addEventListener("mousedown", (event) => event.preventDefault());
-  button.addEventListener("click", () => setSource(!sourceOn()));
-  return button;
+const PAGE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>';
+const RAW_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11"/><path d="M3.5 5 5 4v4.5"/><path d="M3.5 13a1.3 1.3 0 0 1 2.6 0c0 1-2.6 2-2.6 3h2.6"/></svg>';
+function viewSwitch() {
+  return [["viewPage", PAGE_ICON, "page", false], ["viewRaw", RAW_ICON, "raw", true]].map(([control, icon, name, raw]) => {
+    const button = viewButton(control, icon, label(name));
+    button.setAttribute("aria-pressed", String(codeOn() === raw));
+    button.addEventListener("click", () => setRaw(raw));
+    return button;
+  });
 }
 
 // ---------- Find and replace (src/editor/search.js) ----------
 // The panel floats at the top right of the page. It searches the formatted text, so it closes in the Markdown source.
 const findBar = createFindBar({
-  t, view: () => (view && !sourceOn() && !codeOn() ? view : null),
+  t, view: () => (pageOn() ? view : null),
   toast: (message) => EdukorsFileDialogs.toast({ t, message }),
   onChange() {
     document.querySelector('.context-toolbar [data-control="find"]')?.setAttribute("aria-pressed", String(findBar.isOpen));
@@ -443,7 +482,7 @@ function findButton() {
 // Cmd+F (Ctrl+F) finds; Option+Cmd+F (Ctrl+H) also shows the replace field; Cmd+G and Shift+Cmd+G (F3 and Shift+F3)
 // go to the next and previous match; Escape in the text closes the panel.
 document.addEventListener("keydown", (event) => {
-  if (!view || sourceOn() || document.querySelector("dialog[open]")) return;
+  if (!view || document.querySelector("dialog[open]")) return;
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   const replace = mac ? mod && event.altKey && event.code === "KeyF" : mod && !event.altKey && event.code === "KeyH";
   if (codeOn()) {
@@ -533,18 +572,18 @@ let toolbarKind = null;
 function renderToolbar() {
   const bar = document.getElementById("context-toolbar"), slot = document.getElementById("context-slot");
   if (!view) { slot.classList.remove("is-open", "is-settled"); slot.inert = true; toolbar = null; toolbarKind = null; bar.replaceChildren(); return; }
-  const kind = codeOn() ? "code" : sourceOn() ? "source" : barKind(view.state), key = `${kind}${isMarkdown(active) ? ":md" : ""}`;
+  const kind = codeOn() ? "code" : isCode(active) ? "sheet" : barKind(view.state), key = kind;
   readFormat(view.state);
   if (!toolbar || key !== toolbarKind) {
     bar.setAttribute("aria-label", t("contextToolbar"));
     // The shared groups render into their own holder; the view controls sit at the end of the bar: zoom, find, page
-    // breaks (line wrapping in the code view), join lines, and the Markdown source switch.
+    // breaks (line wrapping in Raw), join lines, and the two views.
     const groups = document.createElement("div");
     groups.className = "text-format-groups";
     const end = document.createElement("div");
     end.className = "format-group text-view-group";
-    end.append(...zoomControls(), ...(kind === "source" ? [] : [findButton()]), kind === "code" ? wrapButton() : breaksButton(),
-      ...(kind === "source" ? [] : [joinButton()]), ...(isMarkdown(active) ? [sourceButton()] : []));
+    end.append(...zoomControls(), findButton(), kind === "code" ? wrapButton() : breaksButton(),
+      ...(kind === "sheet" ? [] : [joinButton()]), ...viewSwitch());
     bar.replaceChildren(groups, end);
     toolbar = EdukorsFormat.render(groups, {
       groups: GROUPS[kind], state: format, t, onChange: onFormat,
@@ -575,7 +614,6 @@ let statsTimer = 0;
 function selectionText() {
   if (!active) return "";
   if (codeOn()) return codeView ? selectedText(codeView.state) : "";
-  if (sourceOn()) return sourceArea && !sourceArea.hidden ? sourceArea.value.slice(sourceArea.selectionStart, sourceArea.selectionEnd) : "";
   if (!view) return "";
   const { state } = view;
   return state.selection.ranges.filter((range) => range.$from.pos < range.$to.pos).map((range) => state.doc.textBetween(range.$from.pos, range.$to.pos, "\n", "\n")).join("\n");
@@ -633,10 +671,11 @@ const EDIT = ["undo", "redo", "cut", "copy", "paste", "delete"];
 const editButton = (key) => document.querySelector(`#edit-actions [data-command="${key}"]`);
 function renderEdit() {
   const code = codeOn() && codeView ? codeView.state : null;
-  const state = sourceOn() || code ? null : view?.state; // the source editor has its own undo and clipboard
+  const state = canEditPage() ? view.state : null, sheet = pageOn() && !state;
   const selected = code && code.selection.ranges.some((range) => !range.empty);
   const available = code ? { undo: codeUndoDepth(code) > 0, redo: codeRedoDepth(code) > 0, cut: selected, copy: selected, paste: true, delete: selected }
-    : state ? { undo: undoDepth(state) > 0, redo: redoDepth(state) > 0, cut: !state.selection.empty, copy: !state.selection.empty, paste: true, delete: !state.selection.empty } : {};
+    : state ? { undo: undoDepth(state) > 0, redo: redoDepth(state) > 0, cut: !state.selection.empty, copy: !state.selection.empty, paste: true, delete: !state.selection.empty }
+    : sheet ? { copy: !view.state.selection.empty } : {};
   for (const key of [...EDIT, "duplicate"]) {
     const button = editButton(key);
     if (!button) continue;
@@ -658,6 +697,7 @@ async function runEdit(key) {
     return;
   }
   view.focus();
+  if (!canEditPage() && key !== "copy") return;
   if (key === "undo") undo(view.state, view.dispatch);
   else if (key === "redo") redo(view.state, view.dispatch);
   else if (key === "delete") deleteSelection(view.state, view.dispatch);
@@ -676,22 +716,22 @@ for (const key of EDIT) editButton(key)?.addEventListener("click", () => runEdit
 // Insert: a shape from Common's picker, under the button; a picture from a file.
 const insertButton = (key) => document.querySelector(`#insert-actions [data-command="${key}"]`);
 insertButton("insertTable")?.addEventListener("click", () => {
-  if (!view || codeOn() || sourceOn()) return;
+  if (!canEditPage()) return;
   const anchor = insertButton("insertTable").getBoundingClientRect(), target = view;
   pickTableSize({ x: anchor.left, y: anchor.bottom + 6, t, restoreFocus: view.dom, onPick: (rows, cols) => { if (view === target) insertTable(view, rows, cols); } });
 });
 insertButton("insertShape")?.addEventListener("click", () => {
-  if (!view || codeOn() || sourceOn()) return;
+  if (!canEditPage()) return;
   const anchor = insertButton("insertShape").getBoundingClientRect(), target = view;
   EdukorsShapes.pick({ x: anchor.left, y: anchor.bottom + 6, t, restoreFocus: view.dom, onPick: (type) => { if (view === target) insertShape(view, type); } });
 });
 insertButton("insertImage")?.addEventListener("click", () => {
-  if (view && !codeOn() && !sourceOn()) insertImageFromFile(view, (name) => EdukorsFileDialogs.toast({ t, message: EdukorsFileDialogs.fill(t("importFailed"), { name, reason: t("importNotImage") }) }));
+  if (canEditPage()) insertImageFromFile(view, (name) => EdukorsFileDialogs.toast({ t, message: EdukorsFileDialogs.fill(t("importFailed"), { name, reason: t("importNotImage") }) }));
 });
 function renderInsert() {
   for (const key of ["insertTable", "insertShape", "insertImage"]) {
     const button = insertButton(key);
-    if (button) { if (view && !sourceOn() && !codeOn()) button.removeAttribute("aria-disabled"); else button.setAttribute("aria-disabled", "true"); }
+    if (button) { if (canEditPage()) button.removeAttribute("aria-disabled"); else button.setAttribute("aria-disabled", "true"); }
   }
 }
 
@@ -703,22 +743,24 @@ const fitBelowBar = new ResizeObserver(() => {
 });
 fitBelowBar.observe(document.getElementById("context-toolbar"));
 
-// The code view of the active file: made the first time a file shows, then given each file's state in turn (with the
-// wrapping and the labels' language as they are now). The ProseMirror view is hidden meanwhile (renderSource).
+// The code view (Raw): made the first time it shows, then given each document's state in turn (with the wrapping and the
+// labels' language as they are now). The page is hidden meanwhile.
 function onCodeUpdate(cmView, transactions) {
-  if (!codeOn()) return;
-  editOf(active).code.state = cmView.state;
+  const raw = rawOf(active);
+  if (!raw) return;
+  raw.state = cmView.state;
   if (transactions.some((tr) => tr.docChanged)) markModified(active);
   renderEdit(); renderToolbar(); renderStats();
 }
 function renderCode() {
-  const code = active && editOf(active).code;
+  const code = rawOf(active);
   if (code && !codeView) {
     codeHost = document.createElement("div");
     codeHost.className = "code-surface";
     page().append(codeHost);
     codeView = createCodeView(codeHost, code.state, onCodeUpdate);
   }
+  if (view) view.dom.style.display = code ? "none" : "";
   if (!codeHost) return;
   codeHost.hidden = !code;
   if (!code) return;
@@ -731,13 +773,19 @@ function renderCode() {
     if (code.scroll) codeView.dispatch({ effects: code.scroll });
   }
 }
+// Everything around the active document, for the view it is in.
+function renderView() {
+  const raw = codeOn();
+  page().classList.toggle("code-page", raw);
+  document.querySelector(".workspace")?.classList.toggle("code-workspace", raw);
+  view.setProps({ editable: () => !isCode(active) }); // a plain-text file on the page is only read
+  renderCode(); renderToolbar(); renderEdit(); renderInsert(); renderBreaks(); renderBubble(); renderStats(); applyZoom();
+}
 
 function show(doc) {
   const host = page();
-  // Leaving a document shown as source: the source goes into it, and it shows formatted next time.
-  if (active && active !== doc && sourceOn()) { applySource(active); editOf(active).source = null; }
-  // Leaving a file in the code view: where it was scrolled to is kept for when it shows again.
-  if (active && active !== doc && codeOn() && codeView) editOf(active).code.scroll = codeView.scrollSnapshot();
+  // Leaving a document in Raw: what was typed goes into it, and where it was scrolled to is kept for when it shows again.
+  if (active && active !== doc && codeOn() && codeView) { rawOf(active).scroll = codeView.scrollSnapshot(); applyRaw(active); }
   if (!doc) {
     findBar.close({ focus: false });
     view?.destroy(); view = null; codeView?.destroy(); codeView = null; codeHost = null;
@@ -746,7 +794,6 @@ function show(doc) {
     host.classList.remove("text-page", "code-page");
     host.style.zoom = "";
     host.replaceChildren();
-    sourceArea = null;
     document.querySelector(".workspace")?.classList.remove("text-workspace", "code-workspace");
     document.querySelector(".document-body").style.marginTop = "";
     return;
@@ -755,13 +802,10 @@ function show(doc) {
   editor.saved ??= editor.state.doc;
   active = doc;
   host.classList.add("text-page");
-  host.classList.toggle("code-page", !!editor.code);
   document.querySelector(".workspace")?.classList.add("text-workspace");
-  document.querySelector(".workspace")?.classList.toggle("code-workspace", !!editor.code);
-  if (editor.code) findBar.close({ focus: false });
+  if (codeOn()) findBar.close({ focus: false });
   if (!view) {
     host.replaceChildren();
-    sourceArea = null;
     view = new EditorView(host, {
       state: editor.state,
       nodeViews,
@@ -775,6 +819,7 @@ function show(doc) {
       handleDOMEvents: { blur: () => { setTimeout(renderBubble, 0); return false; }, focus: () => { setTimeout(renderBubble, 0); return false; } },
       attributes: { spellcheck: "true", "aria-label": t("fmtText") || "Text", role: "textbox", "aria-multiline": "true" },
       dispatchTransaction(tr) {
+        if (tr.docChanged && isCode(active)) return;
         const state = view.state.apply(tr);
         view.updateState(state);
         editOf(active).state = state;
@@ -788,7 +833,7 @@ function show(doc) {
     // Pictures that finish loading, and wrapping text, change the height: the page-break marks follow.
     new ResizeObserver(() => renderBreaks()).observe(view.dom);
   } else view.updateState(editor.state);
-  renderCode(); renderSource(); renderToolbar(); renderEdit(); renderInsert(); renderBreaks(); renderStats(); applyZoom();
+  renderView();
   findBar.sync();
   document.querySelector(".document-body").style.marginTop = `${document.getElementById("context-toolbar").offsetHeight}px`;
 }
@@ -804,19 +849,45 @@ document.addEventListener("edukors:document-saved", (event) => {
     if (code.written && doc.originFormat) { code.savedDoc = code.written.doc; code.bytes = code.written.bytes; }
     else code.savedDoc = code.state.doc;
     code.written = null;
-  } else editOf(doc).saved = editOf(doc).state.doc;
+  } else {
+    const e = editOf(doc);
+    e.saved = e.state.doc;
+    if (e.markdown) e.markdown.saved = e.markdown.text;
+  }
   markModified(doc);
 });
 document.addEventListener("edukors:preferences-changed", () => { toolbar = null; renderCode(); renderToolbar(); renderStats(); findBar.labels(); printLabels(); });
-// Clicking the empty part of the page below the text puts the cursor at the end. When the document ends with a table,
-// a picture, or a shape, an empty paragraph is added after it first, so there is always a place to keep writing.
+// Clicking the page outside the text. Below it, the cursor goes to the end; when the document ends with a table, a
+// picture, or a shape, an empty paragraph is added after it first, so there is always a place to keep writing. In the
+// margins, it goes to the nearest place in the line beside the click, and dragging (or Shift) selects from there.
+function marginPos(event) {
+  const box = view.dom.getBoundingClientRect();
+  const found = view.posAtCoords({ left: Math.max(box.left + 1, Math.min(box.right - 1, event.clientX)), top: Math.max(box.top + 1, Math.min(box.bottom - 1, event.clientY)) });
+  return found && TextSelection.near(view.state.doc.resolve(found.pos)).head;
+}
 document.addEventListener("mousedown", (event) => {
-  if (!view || codeOn() || sourceOn() || event.target !== page()) return;
+  if (!view || event.button !== 0 || !canEditPage() || event.target !== page()) return;
   event.preventDefault();
-  const { doc } = view.state, tr = view.state.tr;
-  if (!doc.lastChild.isTextblock) tr.insert(doc.content.size, nodes.paragraph.create());
-  view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
+  const { doc } = view.state, tr = view.state.tr, last = view.dom.lastElementChild;
+  if (!last || event.clientY > last.getBoundingClientRect().bottom) {
+    if (!doc.lastChild.isTextblock) tr.insert(doc.content.size, nodes.paragraph.create());
+    view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
+    view.focus();
+    return;
+  }
+  const pos = marginPos(event);
+  if (pos == null) { view.focus(); return; }
+  const anchor = event.shiftKey ? view.state.selection.anchor : pos;
+  const select = (head) => view.dispatch(view.state.tr.setSelection(TextSelection.between(view.state.doc.resolve(anchor), view.state.doc.resolve(head))));
+  select(pos);
   view.focus();
+  const shown = active, content = view.state.doc, drag = new AbortController();
+  addEventListener("mousemove", (move) => {
+    if (!(move.buttons & 1) || !view || active !== shown || view.state.doc !== content) { drag.abort(); return; }
+    const head = marginPos(move);
+    if (head != null && head !== view.state.selection.head) select(head);
+  }, { signal: drag.signal });
+  addEventListener("mouseup", () => drag.abort(), { signal: drag.signal });
 });
 
 globalThis.EdukorsTextEditor = Object.freeze({
@@ -824,7 +895,7 @@ globalThis.EdukorsTextEditor = Object.freeze({
   /** The content to save: the document's current state as JSON. */
   toJSON: (doc) => {
     if (doc.editor?.code) return codeJSON(doc.editor.code.state.doc.toString()); // a file in the code view: one code block
-    if (doc.editor?.source != null) applySource(doc);
+    if (doc.editor?.raw) applyRaw(doc);
     return doc.editor ? doc.editor.state.doc.toJSON() : doc.text ?? emptyDoc().toJSON();
   },
   /**
@@ -847,7 +918,7 @@ globalThis.EdukorsTextEditor = Object.freeze({
     const json = EdukorsTextEditor.toJSON(doc), e = editOf(doc);
     if (format === "md" && e.markdown && e.state.doc.eq(e.markdown.doc)) return { data: e.markdown.text };
     const out = await exportDocument(json, format, title);
-    if (format === "md" && e.markdown) e.markdown = { text: out.data, doc: e.state.doc };
+    if (format === "md" && e.markdown) e.markdown = { ...e.markdown, text: out.data, doc: e.state.doc };
     return out;
   },
   /** Checks a file's content and returns it as JSON again; throws when it is not valid. */
@@ -858,7 +929,7 @@ globalThis.EdukorsTextEditor = Object.freeze({
     doc.text = json; doc.editor = null;
     const e = editOf(doc);
     e.saved = e.state.doc;
-    if (typeof markdown === "string") e.markdown = { text: markdown, doc: e.state.doc };
+    if (typeof markdown === "string") e.markdown = { text: markdown, doc: e.state.doc, saved: markdown };
   },
   /** A file's bytes as text (src/editor/code-text.js): { text, eol, bom, encoding }. */
   decodeCode: decodeText,
@@ -886,17 +957,21 @@ globalThis.EdukorsTextEditor = Object.freeze({
    */
   ai: {
     // A file in the code view reads as one code block; the assistant does not change it.
-    read: (doc) => ai.readDocument(isCode(doc) ? newState(docFromJSON(EdukorsTextEditor.toJSON(doc))) : editOf(doc).state),
+    read(doc) {
+      if (isCode(doc)) return ai.readDocument(newState(docFromJSON(EdukorsTextEditor.toJSON(doc))));
+      applyRaw(doc);
+      return ai.readDocument(editOf(doc).state);
+    },
     change(doc, name, args) {
       if (isCode(doc)) throw new Error("This is a code or plain-text file: the assistant can read it but not change it.");
       const operation = { insert_content: ai.insertContent, replace_blocks: ai.replaceBlocks, set_block_style: ai.setBlockStyle, format_text: ai.formatText,
         replace_text: ai.replaceText, insert_shape: ai.insertShape, insert_image: ai.insertImage }[name];
       if (!operation) throw new Error(`Unknown change "${name}".`);
-      // A source being edited goes into the document first; afterwards the source shows the result.
-      if (editOf(doc).source != null) applySource(doc);
+      // What was typed in Raw goes into the document first; afterwards Raw shows the result.
+      applyRaw(doc);
       const { tr, result } = operation(editOf(doc).state, args);
       applyTr(doc, tr);
-      if (editOf(doc).source != null) { editOf(doc).source = sourceOf(doc); if (doc === active) renderSource(); }
+      refreshRaw(doc);
       return result;
     },
   },

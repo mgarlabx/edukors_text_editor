@@ -14,7 +14,8 @@ import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkd
 import MarkdownIt from "markdown-it";
 import { AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, ImageRun, LevelFormat, Packer, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
 import mammoth from "mammoth/mammoth.browser.js";
-import { schema, docFromJSON, safeHref, media, DEFAULT_FONT, DEFAULT_SIZE } from "./schema.js";
+import { schema, docFromJSON, safeHref, codeParams, media, DEFAULT_FONT, DEFAULT_SIZE } from "./schema.js";
+import { drawMermaid, drawingImage, isMermaid } from "./mermaid.js";
 
 const CONTENT_WIDTH = 642; // the A4 text width at 96 dpi (170 mm)
 
@@ -42,7 +43,8 @@ function bodyHTML(doc) {
   return holder.innerHTML;
 }
 const dataURL = (blob) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
-// One self-contained page: pictures inline as data: URLs, shapes as SVG.
+// One self-contained page: pictures inline as data: URLs, shapes as SVG, Mermaid diagrams as their drawings
+// (one that cannot be drawn stays as code).
 export async function toHTML(doc, title = "") {
   const holder = document.createElement("div");
   holder.innerHTML = bodyHTML(doc);
@@ -50,6 +52,17 @@ export async function toHTML(doc, title = "") {
     const entry = media.get(img.dataset.media);
     if (entry) img.src = await dataURL(entry.blob); else img.closest("figure")?.remove();
     img.removeAttribute("data-media");
+  }
+  const diagrams = [];
+  doc.descendants((node) => { if (node.type === nodes.code_block) diagrams.push(isMermaid(node) ? node.textContent : null); return !node.isTextblock; });
+  const blocks = [...holder.querySelectorAll("pre")];
+  for (const [i, text] of diagrams.entries()) {
+    const drawing = text === null ? null : await drawMermaid(text);
+    if (!drawing?.url) continue;
+    const figure = document.createElement("figure");
+    figure.style.textAlign = "center";
+    figure.append(drawingImage(drawing));
+    blocks[i].replaceWith(figure);
   }
   return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${PAGE_CSS}</style></head><body>${holder.innerHTML}</body></html>\n`;
 }
@@ -88,7 +101,7 @@ const markdownParser = new MarkdownParser(schema, markdownIt, {
   ...defaultMarkdownParser.tokens,
   heading: { block: "heading", getAttrs: (token) => ({ level: Math.min(3, Number(token.tag.slice(1))) }) },
   code_block: { block: "code_block", noCloseToken: true },
-  fence: { block: "code_block", noCloseToken: true },
+  fence: { block: "code_block", noCloseToken: true, getAttrs: (token) => ({ params: codeParams(token.info) }) },
   ordered_list: { block: "ordered_list", getAttrs: (token) => ({ order: Number(token.attrGet("start")) || 1 }) },
   bullet_list: { block: "bullet_list" },
   link: { mark: "link", getAttrs: (token) => ({ href: token.attrGet("href") }) },

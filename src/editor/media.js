@@ -2,6 +2,7 @@
 // Both are blocks between paragraphs, aligned left, center, or right, at most the page's text width.
 import { NodeSelection } from "prosemirror-state";
 import { schema, media } from "./schema.js";
+import { codeBlockView } from "./mermaid.js";
 
 export const CONTENT_WIDTH = 642; // the A4 text width at 96 dpi (170 mm), as in the PDF
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -78,7 +79,7 @@ export class MediaView {
   }
 }
 
-export const nodeViews = { image: (...args) => new MediaView(...args), shape: (...args) => new MediaView(...args) };
+export const nodeViews = { image: (...args) => new MediaView(...args), shape: (...args) => new MediaView(...args), code_block: codeBlockView };
 
 /** Inserts a block where the selection is and selects it. */
 export function insertBlock(view, node) {

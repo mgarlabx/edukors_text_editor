@@ -1,7 +1,8 @@
 // The Text Editor's document model (ProseMirror schema): what a document may contain. Every attribute is validated, so
 // content read from a file or pasted from elsewhere can hold only these values.
 //
-// Blocks: paragraph and heading (levels 1–3), both with an optional alignment; blockquote; code block; horizontal rule;
+// Blocks: paragraph and heading (levels 1–3), both with an optional alignment; blockquote; code block (with the language
+// its Markdown fence names; "mermaid" is a diagram, src/editor/mermaid.js); horizontal rule;
 // bulleted and numbered lists; image and shape (between paragraphs, aligned left, center, or right). Inline: text and
 // hard breaks. Marks: bold, italic, underline, strikethrough, subscript or superscript, inline code, link (http, https,
 // mailto), font family, font size (points), and color. Tables (prosemirror-tables): rows of cells and header cells, each
@@ -91,6 +92,9 @@ function shapeAttrs(raw) {
   }
   return attrs;
 }
+// What follows the ``` of a Markdown code block (its language): one line, without backticks.
+const PARAMS = /^[^`\r\n]{0,200}$/;
+export const codeParams = (value) => { const text = String(value || "").trim(); return PARAMS.test(text) ? text : ""; };
 const figureAlign = (dom) => { const a = dom.getAttribute("data-align") || dom.closest?.("figure")?.getAttribute("data-align"); return BLOCK_ALIGNS.includes(a) ? a : "center"; };
 
 const alignOf = (dom) => (ALIGNS.includes(dom.style?.textAlign) ? dom.style.textAlign : null);
@@ -110,6 +114,14 @@ const nodes = basic.spec.nodes
     // Levels 4–6 from other documents become level 3.
     parseDOM: [1, 2, 3, 4, 5, 6].map((n) => ({ tag: `h${n}`, getAttrs: (dom) => ({ level: Math.min(n, 3), align: alignOf(dom) }) })),
     toDOM: (node) => [`h${node.attrs.level}`, alignStyle(node.attrs.align), 0],
+  })
+  .update("code_block", {
+    ...basic.spec.nodes.get("code_block"),
+    attrs: { params: { default: "", validate: (v) => (typeof v === "string" && PARAMS.test(v) ? v : fail("code language")) } },
+    parseDOM: [{ tag: "pre", preserveWhitespace: "full", getAttrs: (dom) => ({
+      params: codeParams(dom.getAttribute("data-params") || /(?:^|\s)language-(\S+)/.exec(dom.querySelector("code")?.className || "")?.[1]),
+    }) }],
+    toDOM: (node) => ["pre", node.attrs.params ? { "data-params": node.attrs.params } : {}, ["code", 0]],
   })
   .addToEnd("image", {
     group: "block", atom: true, draggable: true,

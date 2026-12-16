@@ -1,7 +1,7 @@
 // What makes this app the Text Editor inside the shared shell (Edukors Common, docs/common-shell.md "App integration").
 globalThis.EdukorsAppConfig = {
   name: 'Edukors Text Editor',
-  version: 'v.26.11.16',            // the release date; package.json holds the same date as 26.11.16
+  version: 'v.26.12.16',            // the release date; package.json holds the same date as 26.12.16
   // Version of the terms of use below. The app asks once per version; change it when the terms change.
   termsVersion: '2026-11-02.2',
   // No left sidebar (Common's placeholder panel and its toolbar toggle).
@@ -41,6 +41,8 @@ The Edukors Text Editor writes documents laid out like Word's: an A4 page with 2
 
 ## Write and format
 
+- The last two icons of the bar choose the view. **Page** is the sheet with its margins; **Raw** is the plain text over the whole window, with line numbers (Markdown, in formatted documents). Editing in Raw keeps the colors, fonts, pictures and shapes of the rest. Code and plain-text files are edited in Raw; Page only shows them.
+- A **mermaid** block shows its diagram; click the drawing to edit its code.
 - **− / +** zoom the document view without changing saved font sizes or the interface.
 - The bar above the page holds the style (paragraph, headings, quote, code), font, size, color, bold, italic, underline, alignment, lists, and links.
 - While typing: **# **, **## **, or **### ** start a heading; **- ** a bulleted list; **1. ** a numbered list; **> ** a quote; three backticks a code block.
@@ -73,7 +75,6 @@ The Edukors Text Editor writes documents laid out like Word's: an A4 page with 2
 
 - **Save** (Cmd+S) writes an .etex; **Shift+Cmd+S** saves under another name or folder.
 - Markdown, code, and plain-text files can be saved in place. For DOCX and PDF, Save asks where to save an .etex.
-- In a Markdown file, the **Markdown source** switch shows and edits the file's own text.
 - **Export** makes a PDF (A4), plain text (.txt), or Markdown (.md). **Show in folder** opens the document's folder.
 - **Print** (Cmd+P) prints the document as in the PDF: A4, 20 mm margins.
 
@@ -107,6 +108,8 @@ O Edukors Text Editor escreve documentos com a página do Word: A4, margens de 2
 
 ## Escrever e formatar
 
+- Os dois últimos ícones da barra escolhem a visualização. **Page** é a folha com margens; **Raw** é o texto bruto na janela toda, com números de linha (em Markdown, nos documentos formatados). Editar em Raw mantém as cores, fontes, imagens e formas do restante. Arquivos de código e de texto simples são editados em Raw; em Page, são só exibidos.
+- Um bloco **mermaid** mostra o diagrama; clique no desenho para editar o código.
 - **− / +** ajustam o zoom do documento sem alterar o tamanho das fontes salvas ou a interface.
 - A barra acima da página tem o estilo (parágrafo, títulos, citação, código), fonte, tamanho, cor, negrito, itálico, sublinhado, alinhamento, listas e links.
 - Enquanto digita: **# **, **## ** ou **### ** começam um título; **- ** uma lista com marcadores; **1. ** uma lista numerada; **> ** uma citação; três crases um bloco de código.
@@ -173,6 +176,8 @@ Edukors Text Editor escribe documentos con la página de Word: A4, márgenes de 
 
 ## Escribir y dar formato
 
+- Los dos últimos iconos de la barra eligen la vista. **Page** es la hoja con márgenes; **Raw** es el texto sin formato en toda la ventana, con números de línea (en Markdown, en los documentos con formato). Editar en Raw conserva los colores, fuentes, imágenes y formas del resto. Los archivos de código y de texto simple se editan en Raw; en Page solo se muestran.
+- Un bloque **mermaid** muestra su diagrama; haz clic en el dibujo para editar el código.
 - **− / +** ajustan el zoom del documento sin cambiar las fuentes guardadas ni la interfaz.
 - La barra sobre la página tiene el estilo (párrafo, títulos, cita, código), fuente, tamaño, color, negrita, cursiva, subrayado, alineación, listas y enlaces.
 - Al escribir: **# **, **## ** o **### ** empiezan un título; **- ** una lista con viñetas; **1. ** una lista numerada; **> ** una cita; tres acentos graves un bloque de código.

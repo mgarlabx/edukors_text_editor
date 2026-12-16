@@ -68,11 +68,11 @@ flowchart LR
   <tr>
     <td width="33%" valign="top">
       <h3>✍️ Write</h3>
-      Headings, lists, quotes, code, links, fonts, colors and alignment, with Markdown shortcuts while you type.
+      Headings, lists, quotes, code, Mermaid diagrams, links, fonts, colors and alignment, with Markdown shortcuts while you type.
     </td>
     <td width="33%" valign="top">
       <h3>📄 See the page</h3>
-      A continuous A4 page with 20 mm margins, and marks where each PDF page ends.
+      <b>Page</b>: a continuous A4 page with 20 mm margins, and marks where each PDF page ends. <b>Raw</b>: the plain text over the whole window, with line numbers.
     </td>
     <td width="33%" valign="top">
       <h3>🧩 Insert</h3>
@@ -131,7 +131,7 @@ flowchart LR
 | --- | :---: | :---: | :---: |
 | **`.etex`** (the editor's own) | ✅ | ✅ | |
 | **DOCX** | ✅ | Save As `.etex` | |
-| **Markdown** (`.md`) | ✅ | ✅ in place, or as source | ✅ |
+| **Markdown** (`.md`) | ✅ | ✅ in place | ✅ |
 | **Plain text** (`.txt`) | ✅ code view | ✅ in place, as it was | ✅ |
 | **Code and data** (`.py`, `.php`, `.phtml`, `.sql`, `.js`, `.ts`, `.html`, `.css`, `.json`, `.csv`, and more) | ✅ code view | ✅ in place, as it was | |
 | **PDF** | ✅ text only | Save As `.etex` | ✅ A4, 20 mm margins |
@@ -203,7 +203,9 @@ Everything else comes from Common (see its `docs/common-shell.md`, "App integrat
 | `src/editor/index.js` | The editing surface, formatting bar, Edit and Insert buttons |
 | `src/editor/media.js`, `tables.js` | Pictures and shapes on the page; Insert table's size grid |
 | `src/editor/pages.js`, `search.js` | Page-break marks; find and replace |
-| `src/editor/code.js`, `code-text.js` | The code view (CodeMirror) for plain-text files; their extensions, encodings and line endings |
+| `src/editor/raw.js` | A formatted document's Raw text: Markdown edited without losing what it cannot say |
+| `src/editor/mermaid.js` | Mermaid diagrams, drawn in an isolated frame |
+| `src/editor/code.js`, `code-text.js` | Raw, the code view (CodeMirror); their extensions, encodings and line endings |
 | `src/editor/join.js`, `stats.js` | Join lines; the selection count in the status bar |
 | `src/editor/ai.js` | The assistant's operations |
 | `src/editor/convert.js`, `editor.css` | Export and import; the page's styles |

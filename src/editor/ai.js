@@ -109,7 +109,7 @@ export function setBlockStyle(state, { from, to = from, style, align }) {
     const heading = /^heading([1-3])$/.exec(style);
     const type = style === "code" ? nodes.code_block : heading ? nodes.heading : nodes.paragraph;
     const steps = tr.mapping.maps.length;
-    tr.setBlockType(start, end, type, heading ? { level: Number(heading[1]) } : null);
+    tr.setBlockType(start, end, type, heading ? { level: Number(heading[1]) } : type === nodes.code_block ? (node) => (node.type === type ? node.attrs : null) : null);
     ({ start, end } = { start: tr.mapping.slice(steps).map(start, -1), end: tr.mapping.slice(steps).map(end, 1) });
   } else if (style === "quote") {
     const range = tr.doc.resolve(start + 1).blockRange(tr.doc.resolve(end - 1)), wrapping = range && findWrapping(range, nodes.blockquote);

@@ -43,7 +43,7 @@
   const block = { type: 'integer', minimum: 0, description: 'A block number from read_document (0 is the first block).' };
   const at = { anyOf: [{ type: 'string', enum: ['start', 'end'] }, { type: 'integer', minimum: 0 }], description: '"start", "end" (the default), or a block number to insert after.' };
   const occurrence = { anyOf: [{ type: 'string', enum: ['all', 'first'] }, { type: 'integer', minimum: 1 }], description: '"all" (the default), "first", or which occurrence (1 is the first).' };
-  const markdown = { type: 'string', maxLength: 200000, description: 'Markdown: # to ### headings, paragraphs, - or 1. lists, > quotes, ``` code blocks, ---, **bold**, *italic*, ~~strikethrough~~, `code`, [links](https://…).' };
+  const markdown = { type: 'string', maxLength: 200000, description: 'Markdown: # to ### headings, paragraphs, - or 1. lists, > quotes, ``` code blocks, ```mermaid blocks (shown as drawn diagrams), ---, **bold**, *italic*, ~~strikethrough~~, `code`, [links](https://…).' };
   const color = { anyOf: [{ type: 'string', maxLength: 7 }], description: 'A color as #RRGGBB; "" removes it.' };
   const align = { type: 'string', enum: ['left', 'center', 'right', 'justify'] };
 

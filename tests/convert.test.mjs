@@ -79,3 +79,14 @@ test("output formats are limited to PDF, plain text, and Markdown", async () => 
   for (const format of ["html", "docx"]) await assert.rejects(exportDocument(sample.toJSON(), format), /Unknown export format/);
   for (const format of ["txt", "md"]) assert.equal(typeof (await exportDocument(sample.toJSON(), format)).data, "string");
 });
+
+test("Markdown code blocks keep their language", () => {
+  const md = "```mermaid\ngraph TD; A-->B\n```\n\n```python title=\"x\"\nprint(1)\n```\n\n```\nplain\n```\n";
+  const doc = fromMarkdown(md);
+  assert.deepEqual(doc.content.content.map((node) => node.attrs.params), ["mermaid", 'python title="x"', ""]);
+  assert.equal(toMarkdown(doc), md);
+  docFromJSON(doc.toJSON());
+  assert.throws(() => docFromJSON({ type: "doc", content: [{ type: "code_block", attrs: { params: "a\nb" } }] }));
+  // Documents from versions without the language still open.
+  assert.equal(docFromJSON({ type: "doc", content: [{ type: "code_block" }] }).firstChild.attrs.params, "");
+});
